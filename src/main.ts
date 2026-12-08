@@ -105,17 +105,19 @@ function isShortIdle(kind: IdleKind): kind is ShortIdleKind {
   return Object.hasOwn(shortIdleActions, kind);
 }
 
+let shortIdleCursor = 0;
 function pickShortIdle(character: Character): ShortIdleKind {
+  // 按 shortIdleKinds 声明顺序轮换（茶 → 奶茶 → 伸懒腰 → 口哨 → 补妆 → 抠鼻），角色限定动作自动跳过，不再随机。
   const available = shortIdleKinds.filter(kind => {
     const action = shortIdleActions[kind];
     return !('ready' in action) || action.ready(character);
   });
-  let draw = Math.random() * available.reduce((total, kind) => total + shortIdleActions[kind].weight, 0);
-  for (const kind of available) {
-    draw -= shortIdleActions[kind].weight;
-    if (draw < 0) return kind;
+  for (let step = 0; step < shortIdleKinds.length; step++) {
+    const kind = shortIdleKinds[shortIdleCursor % shortIdleKinds.length];
+    shortIdleCursor = (shortIdleCursor + 1) % shortIdleKinds.length;
+    if (available.indexOf(kind) !== -1) return kind;
   }
-  return available[available.length - 1];
+  return available[0];
 }
 
 function randomShortIdleDelay(): number {
@@ -284,7 +286,6 @@ async function startBearScene(
   let pendingSleep = false;
   let lastLongIdle: LongIdleKind | null = null;
   let lastShortIdleEndedAt = -Infinity;
-  let shortIdleAttemptedForAt = -1;
   let shortIdleDelayMs = randomShortIdleDelay();
   let idleTimer: number | undefined;
   let idleTimerAt = Infinity;
@@ -347,8 +348,9 @@ async function startBearScene(
   }
 
   function nextShortIdleAt(): number {
-    if (shortIdleAttemptedForAt === lastActivityAt) return Infinity;
-    return Math.max(lastActivityAt + shortIdleDelayMs, lastShortIdleEndedAt + shortIdleCooldownMs);
+    // 以「最近一次键鼠活动」与「上一个短彩蛋结束」中较晚者为基准，间隔到点即依次触发。
+    const base = Math.max(lastActivityAt, lastShortIdleEndedAt);
+    return Math.max(base + shortIdleDelayMs, lastShortIdleEndedAt + shortIdleCooldownMs);
   }
 
   function nextIdleWaitMs(now: number): number {
@@ -600,7 +602,6 @@ async function startBearScene(
       if (now >= lastActivityAt + idleDelayMs) {
         startIdle(pickLongIdle(now), now);
       } else if (now >= nextShortIdleAt()) {
-        shortIdleAttemptedForAt = lastActivityAt;
         shortIdleDelayMs = randomShortIdleDelay();
         if (Math.random() < shortIdleTriggerChance) {
           startIdle(pickShortIdle(character), now);
